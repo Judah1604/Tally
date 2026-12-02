@@ -1,36 +1,32 @@
 #![allow(unused)]
-
-use std::{ io, print };
+use windows::Win32::UI::WindowsAndMessaging::{
+    GetForegroundWindow,
+    GetWindowTextW,
+    GetWindowThreadProcessId,
+};
+use windows::Win32::System::Threading::{ OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION };
+use std::thread;
+use std::time::Duration;
 
 fn main() {
-    println!("Convert Celsius to Fahrenheit");
-    println!("Enter 1 for Celsius to Fahrenheit");
-    println!("Enter 2 for Fahrenheit to Celsius");
+    loop {
+        let window = unsafe { GetForegroundWindow() };
 
-    let mut choice = String::new();
+        let mut process_id = 0;
 
-    io::stdin().read_line(&mut choice).expect("Failed to read input");
+        unsafe {
+            GetWindowThreadProcessId(window, Some(&mut process_id));
+        }
 
-    if choice.trim() == "1" {
-        println!("Enter your input to convert to Fahrenheit");
-        let mut input = String::new();
+        println!("Process ID: {}", process_id);
 
-        io::stdin().read_line(&mut input).expect("Failed to read input");
-        let celsius = input.trim().parse::<f64>().expect("Please enter a valid number");
+        let mut buffer = [0u16; 512];
 
-        let result = celsius * 1.8 + 32.0;
+        let length = unsafe { GetWindowTextW(window, &mut buffer) };
 
-        println!("The result is: {}", result);
-    } else if choice.trim() == "2" {
-        println!("Enter your input to convert to Celsius");
-        let mut input = String::new();
+        let title = String::from_utf16_lossy(&buffer[..length as usize]);
 
-        io::stdin().read_line(&mut input).expect("Failed to read input");
-        let fahrenheit = input.trim().parse::<f64>().expect("Please enter a valid number");
-        let result = (fahrenheit - 32.0) / 1.8;
-
-        println!("The result is: {}", result);
-    } else {
-        println!("Invalid choice. Please enter 1 or 2.");
+        println!("Window text: {}", title);
+        thread::sleep(Duration::from_secs(1));
     }
 }
