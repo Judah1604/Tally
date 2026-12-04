@@ -1,85 +1,47 @@
 use std::collections::HashMap;
-use std::io::{self, Write};
+use std::io::Write;
 use std::path::Path;
-use std::thread;
 use std::time::{Duration, Instant};
+use std::{io, thread};
 use windows::Win32::Foundation::CloseHandle;
 use windows::Win32::System::Threading::{
     OpenProcess, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION, QueryFullProcessImageNameW,
 };
-use windows::Win32::UI::WindowsAndMessaging::{
-    GetForegroundWindow, GetWindowThreadProcessId,
-};
-use windows::core::{PWSTR};
+use windows::Win32::UI::WindowsAndMessaging::{GetForegroundWindow, GetWindowThreadProcessId};
+use windows::core::PWSTR;
 
 struct AppSession {
     app_name: String,
-    started_at: Instant
+    started_at: Instant,
 }
 
 fn main() {
-    let mut apps: HashMap<String, f64> = HashMap::new();
+    let mut totals: HashMap<String, f64> = HashMap::new();
+    let mut current: Option<AppSession> = None;
 
-    let mut last_sample = Instant::now();
-    let mut current_session: Option<AppSession> = None;
     loop {
-        let window = unsafe { GetForegroundWindow() };
+        let seen = focused_app();
 
-        let mut process_id = 0;
-
-        unsafe {
-            GetWindowThreadProcessId(window, Some(&mut process_id));
-        }
-        let handle =
-            match (unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, process_id) }) {
-                Ok(handle) => handle,
-                Err(_) => {
-                    thread::sleep(Duration::from_secs(1));
-                    continue;
-                }
+        if let Some(name) = seen {
+            // Step 1: decide. This borrow ends as soon as `changed` is computed.
+            let changed = match &current {
+                Some(session) => session.app_name != name,
+                None => true,
             };
 
-        let mut name_buffer = [0u16; 512];
-        let mut name_buffer_size = name_buffer.len() as u32;
-
-        let result = unsafe {
-            QueryFullProcessImageNameW(
-                handle,
-                PROCESS_NAME_WIN32,
-                PWSTR(name_buffer.as_mut_ptr()),
-                &mut name_buffer_size,
-            )
-        };
-
-        if result.is_err() {
-            unsafe {
-                CloseHandle(handle).unwrap();
+            // Step 2: act.
+            if changed {
+                if let Some(old) = current.take() {
+                    *totals.entry(old.app_name).or_insert(0.0) +=
+                        old.started_at.elapsed().as_secs_f64();
+                }
+                current = Some(AppSession {
+                    app_name: name,
+                    started_at: Instant::now(),
+                });
             }
-
-            continue;
         }
-
-        unsafe {
-            CloseHandle(handle).unwrap();
-        }
-
-        let full_path = String::from_utf16_lossy(&name_buffer[..name_buffer_size as usize]);
-
-        let app_name = Path::new(&full_path)
-            .file_name()
-            .and_then(|name| name.to_str())
-            .unwrap_or(&full_path)
-            .to_string();
-
-        let now = Instant::now();
-
-        let elapsed = now.duration_since(last_sample).as_secs_f64();
-
-        last_sample = now;
-
-        *apps.entry(app_name).or_insert(0.0) += elapsed;
-
-        let mut entries: Vec<(&String, &f64)> = apps.iter().collect();
+        let mut entries: Vec<(&String, &f64)> = totals.iter().collect();
         entries.sort_by(|a, b| b.1.partial_cmp(a.1).unwrap());
 
         let line = entries
@@ -93,4 +55,51 @@ fn main() {
 
         thread::sleep(Duration::from_secs(1));
     }
+}
+
+fn focused_app() -> Option<String> {
+    let window = unsafe { GetForegroundWindow() };
+
+    let mut process_id = 0;
+
+    unsafe {
+        GetWindowThreadProcessId(window, Some(&mut process_id));
+    }
+    let handle = match unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, process_id) }
+    {
+        Ok(handle) => handle,
+        Err(_) => {
+            return None;
+        }
+    };
+
+    let mut name_buffer = [0u16; 512];
+    let mut name_buffer_size = name_buffer.len() as u32;
+
+    let result = unsafe {
+        QueryFullProcessImageNameW(
+            handle,
+            PROCESS_NAME_WIN32,
+            PWSTR(name_buffer.as_mut_ptr()),
+            &mut name_buffer_size,
+        )
+    };
+
+    unsafe {
+        let _ = CloseHandle(handle);
+    }
+
+    if result.is_err() {
+        return None;
+    }
+
+    let full_path = String::from_utf16_lossy(&name_buffer[..name_buffer_size as usize]);
+
+    let app_name = Path::new(&full_path)
+        .file_name()
+        .and_then(|name| name.to_str())
+        .unwrap_or(&full_path)
+        .to_string();
+
+    Some(app_name)
 }
