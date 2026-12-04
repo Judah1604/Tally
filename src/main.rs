@@ -3,13 +3,13 @@ use std::io::Write;
 use std::path::Path;
 use std::time::{Duration, Instant};
 use std::{io, thread};
+use terminal_size::{Width, terminal_size};
 use windows::Win32::Foundation::CloseHandle;
 use windows::Win32::System::Threading::{
     OpenProcess, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION, QueryFullProcessImageNameW,
 };
 use windows::Win32::UI::WindowsAndMessaging::{GetForegroundWindow, GetWindowThreadProcessId};
 use windows::core::PWSTR;
-use terminal_size::{terminal_size, Width};
 
 struct AppSession {
     app_name: String,
@@ -24,13 +24,11 @@ fn main() {
         let seen = focused_app();
 
         if let Some(name) = seen {
-            // Step 1: decide. This borrow ends as soon as `changed` is computed.
             let changed = match &current {
                 Some(session) => session.app_name != name,
                 None => true,
             };
 
-            // Step 2: act.
             if changed {
                 if let Some(old) = current.take() {
                     *totals.entry(old.app_name).or_insert(0.0) +=
@@ -42,33 +40,8 @@ fn main() {
                 });
             }
         }
-        // Copy the totals just for display, then add the running time of the current app.
-        let mut display: HashMap<&String, f64> = totals.iter().map(|(k, v)| (k, *v)).collect();
-        if let Some(session) = &current {
-            *display.entry(&session.app_name).or_insert(0.0) +=
-                session.started_at.elapsed().as_secs_f64();
-        }
-        
-        let mut entries: Vec<(&String, f64)> = display.into_iter().collect();
-        entries.sort_by(|a, b| b.1.total_cmp(&a.1));
 
-        let width = terminal_size()
-            .map(|(Width(w), _)| w as usize)
-            .unwrap_or(80)
-            .saturating_sub(1);
-        
-        let line: String = entries
-            .iter()
-            .map(|(app, time)| format!("{} {:.1}s", app, time))
-            .collect::<Vec<_>>()
-            .join(" | ")
-            .chars()
-            .take(width)
-            .collect();
-        
-        print!("\r{:<80}", line);
-        io::stdout().flush().unwrap();
-
+        print_one_line_terminal(&totals, &current);
         thread::sleep(Duration::from_secs(1));
     }
 }
@@ -118,4 +91,33 @@ fn focused_app() -> Option<String> {
         .to_string();
 
     Some(app_name)
+}
+
+fn print_one_line_terminal(totals: &HashMap<String, f64>, current: &Option<AppSession>) {
+    // Copy the totals just for display, then add the running time of the current app.
+    let mut display: HashMap<&String, f64> = totals.iter().map(|(k, v)| (k, *v)).collect();
+    if let Some(session) = &current {
+        *display.entry(&session.app_name).or_insert(0.0) +=
+            session.started_at.elapsed().as_secs_f64();
+    }
+
+    let mut entries: Vec<(&String, f64)> = display.into_iter().collect();
+    entries.sort_by(|a, b| b.1.total_cmp(&a.1));
+
+    let width = terminal_size()
+        .map(|(Width(w), _)| w as usize)
+        .unwrap_or(80)
+        .saturating_sub(1);
+
+    let line: String = entries
+        .iter()
+        .map(|(app, time)| format!("{} {:.1}s", app, time))
+        .collect::<Vec<_>>()
+        .join(" | ")
+        .chars()
+        .take(width)
+        .collect();
+
+    print!("\r{:<w$}", line, w = width);
+    io::stdout().flush().unwrap();
 }
