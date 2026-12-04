@@ -1,27 +1,27 @@
-#![allow(unused)]
 use std::collections::HashMap;
-use windows::Win32::UI::WindowsAndMessaging::{
-    GetForegroundWindow,
-    GetWindowTextW,
-    GetWindowThreadProcessId,
-};
+use std::io::{self, Write};
+use std::path::Path;
+use std::thread;
+use std::time::{Duration, Instant};
 use windows::Win32::Foundation::CloseHandle;
 use windows::Win32::System::Threading::{
-    OpenProcess,
-    QueryFullProcessImageNameW,
-    PROCESS_QUERY_LIMITED_INFORMATION,
-    PROCESS_NAME_WIN32,
+    OpenProcess, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION, QueryFullProcessImageNameW,
 };
-use std::thread;
-use std::time::{ Duration, Instant };
-use std::path::Path;
-use windows::core::{ Result, PWSTR };
-use std::io::{ self, Write };
+use windows::Win32::UI::WindowsAndMessaging::{
+    GetForegroundWindow, GetWindowThreadProcessId,
+};
+use windows::core::{PWSTR};
+
+struct AppSession {
+    app_name: String,
+    started_at: Instant
+}
 
 fn main() {
     let mut apps: HashMap<String, f64> = HashMap::new();
 
     let mut last_sample = Instant::now();
+    let mut current_session: Option<AppSession> = None;
     loop {
         let window = unsafe { GetForegroundWindow() };
 
@@ -30,17 +30,14 @@ fn main() {
         unsafe {
             GetWindowThreadProcessId(window, Some(&mut process_id));
         }
-        let handle = match (
-            unsafe {
-                OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, process_id)
-            }
-        ) {
-            Ok(handle) => handle,
-            Err(_) => {
-                thread::sleep(Duration::from_secs(1));
-                continue;
-            }
-        };
+        let handle =
+            match (unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, process_id) }) {
+                Ok(handle) => handle,
+                Err(_) => {
+                    thread::sleep(Duration::from_secs(1));
+                    continue;
+                }
+            };
 
         let mut name_buffer = [0u16; 512];
         let mut name_buffer_size = name_buffer.len() as u32;
@@ -50,7 +47,7 @@ fn main() {
                 handle,
                 PROCESS_NAME_WIN32,
                 PWSTR(name_buffer.as_mut_ptr()),
-                &mut name_buffer_size
+                &mut name_buffer_size,
             )
         };
 
@@ -82,22 +79,18 @@ fn main() {
 
         *apps.entry(app_name).or_insert(0.0) += elapsed;
 
-        print!("\x1B[2J\x1B[H");
-        println!("TALLY — LIVE TRACKING\n");
+        let mut entries: Vec<(&String, &f64)> = apps.iter().collect();
+        entries.sort_by(|a, b| b.1.partial_cmp(a.1).unwrap());
 
-        for (app, time) in &apps {
-            println!("{:<20} {:.2} seconds", app, time);
-        }
+        let line = entries
+            .iter()
+            .map(|(app, time)| format!("{} {:.1}s", app, time))
+            .collect::<Vec<_>>()
+            .join(" | ");
 
+        print!("\r\x1B[K{}", line);
         io::stdout().flush().unwrap();
 
         thread::sleep(Duration::from_secs(1));
     }
 }
-// let mut title_buffer = [0u16; 512];
-
-// let length = unsafe { GetWindowTextW(window, &mut title_buffer) };
-
-// let title = String::from_utf16_lossy(&title_buffer[..length as usize]);
-
-// println!("Window text: {}", title);
