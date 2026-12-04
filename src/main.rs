@@ -9,6 +9,7 @@ use windows::Win32::System::Threading::{
 };
 use windows::Win32::UI::WindowsAndMessaging::{GetForegroundWindow, GetWindowThreadProcessId};
 use windows::core::PWSTR;
+use terminal_size::{terminal_size, Width};
 
 struct AppSession {
     app_name: String,
@@ -41,16 +42,31 @@ fn main() {
                 });
             }
         }
-        let mut entries: Vec<(&String, &f64)> = totals.iter().collect();
-        entries.sort_by(|a, b| b.1.partial_cmp(a.1).unwrap());
+        // Copy the totals just for display, then add the running time of the current app.
+        let mut display: HashMap<&String, f64> = totals.iter().map(|(k, v)| (k, *v)).collect();
+        if let Some(session) = &current {
+            *display.entry(&session.app_name).or_insert(0.0) +=
+                session.started_at.elapsed().as_secs_f64();
+        }
+        
+        let mut entries: Vec<(&String, f64)> = display.into_iter().collect();
+        entries.sort_by(|a, b| b.1.total_cmp(&a.1));
 
-        let line = entries
+        let width = terminal_size()
+            .map(|(Width(w), _)| w as usize)
+            .unwrap_or(80)
+            .saturating_sub(1);
+        
+        let line: String = entries
             .iter()
             .map(|(app, time)| format!("{} {:.1}s", app, time))
             .collect::<Vec<_>>()
-            .join(" | ");
-
-        print!("\r\x1B[K{}", line);
+            .join(" | ")
+            .chars()
+            .take(width)
+            .collect();
+        
+        print!("\r{:<80}", line);
         io::stdout().flush().unwrap();
 
         thread::sleep(Duration::from_secs(1));
