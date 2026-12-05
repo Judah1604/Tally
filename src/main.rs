@@ -1,25 +1,37 @@
+mod db;
 mod display;
 mod session;
 mod winapi;
-mod db;
 
+use db::{fetch_db_today, open_db};
 use display::print_one_line_terminal;
 use session::{AppSession, close_session};
 use winapi::{focused_app, idle_seconds};
-use db::{open_db, load_totals};
 
 use std::collections::HashMap;
+use std::sync::{
+    Arc,
+    atomic::{AtomicBool, Ordering},
+};
 use std::thread;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 fn main() {
     let mut totals: HashMap<String, f64> = HashMap::new();
     let mut current: Option<AppSession> = None;
-    
-    let conn = open_db();
-    load_totals(&mut totals, &conn);
 
-    loop {
+    let conn = open_db();
+    let rows_today = fetch_db_today(&conn);
+    totals.extend(rows_today);
+
+    let running = Arc::new(AtomicBool::new(true));
+    let r = running.clone();
+    ctrlc::set_handler(move || {
+        r.store(false, Ordering::SeqCst);
+    })
+    .unwrap();
+
+    while running.load(Ordering::SeqCst) {
         let seen = focused_app();
         let idle = idle_seconds();
         let mut is_idle = false;
@@ -68,4 +80,3 @@ fn main() {
         thread::sleep(Duration::from_secs(1));
     }
 }
-

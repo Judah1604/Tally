@@ -1,5 +1,4 @@
 use chrono::Local;
-use std::collections::HashMap;
 use rusqlite::Connection;
 
 pub fn open_db() -> Connection {
@@ -18,7 +17,7 @@ pub fn open_db() -> Connection {
     conn
 }
 
-pub fn load_totals(totals: &mut HashMap<String, f64>, conn: &Connection) {
+pub fn fetch_db_today(conn: &Connection) -> Vec<(String, f64)> {
     let midnight = Local::now()
         .date_naive()
         .and_hms_opt(0, 0, 0)
@@ -41,12 +40,10 @@ pub fn load_totals(totals: &mut HashMap<String, f64>, conn: &Connection) {
         .query_map([midnight], |row| {
             let app: String = row.get(0)?;
             let secs: i64 = row.get(1)?;
-            Ok((app, secs))
+            Ok((app, secs as f64))
         })
         .unwrap();
 
-    for row in rows {
-        let (app, secs) = row.unwrap();
-        totals.insert(app, (secs as f64).max(0.0));
-    }
+    rows.collect::<rusqlite::Result<Vec<(String, f64)>>>()
+        .unwrap()
 }

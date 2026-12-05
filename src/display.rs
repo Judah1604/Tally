@@ -5,14 +5,7 @@ use std::io::Write;
 use terminal_size::{Width, terminal_size};
 
 pub fn print_one_line_terminal(totals: &HashMap<String, f64>, current: &Option<AppSession>) {
-    // Copy the totals just for display, then add the running time of the current app.
-    let mut display: HashMap<&String, f64> = totals.iter().map(|(k, v)| (k, *v)).collect();
-    if let Some(session) = &current {
-        *display.entry(&session.app_name).or_insert(0.0) +=
-            session.started_at.elapsed().as_secs_f64();
-    }
-
-    let mut entries: Vec<(&String, f64)> = display.into_iter().collect();
+    let mut entries = live_summary(totals, current);
     entries.sort_by(|a, b| b.1.total_cmp(&a.1));
 
     let width = terminal_size()
@@ -31,4 +24,20 @@ pub fn print_one_line_terminal(totals: &HashMap<String, f64>, current: &Option<A
 
     print!("\r{:<w$}", line, w = width);
     io::stdout().flush().unwrap();
+}
+
+fn live_summary(totals: &HashMap<String, f64>, current: &Option<AppSession>) -> Vec<(String, f64)> {
+    let mut display: HashMap<&String, f64> = totals.iter().map(|(k, v)| (k, *v)).collect();
+    if let Some(session) = &current {
+        *display.entry(&session.app_name).or_insert(0.0) +=
+            session.started_at.elapsed().as_secs_f64();
+    }
+
+    let mut entries: Vec<(String, f64)> =
+        display.into_iter().map(|(k, v)| (k.clone(), v)).collect();
+
+    // Sort highest duration first (descending)
+    entries.sort_by(|a, b| b.1.total_cmp(&a.1));
+
+    entries
 }
