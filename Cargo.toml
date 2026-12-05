@@ -4,7 +4,10 @@ version = "0.1.0"
 edition = "2024"
 
 [dependencies]
+chrono = "0.4.45"
+ctrlc = "3.5.4"
 rand = "0.10.1"
+rusqlite = { version = "0.43.0", features = ["bundled"] }
 terminal_size = "0.4.4"
 windows = { version = "0.62", features = [
     "Win32_Foundation",

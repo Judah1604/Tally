@@ -1,7 +1,8 @@
+use rusqlite::Connection;
 use std::collections::HashMap;
 use std::io::Write;
 use std::path::Path;
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use std::{io, thread};
 use terminal_size::{Width, terminal_size};
 use windows::Win32::Foundation::CloseHandle;
@@ -12,15 +13,59 @@ use windows::Win32::System::Threading::{
 use windows::Win32::UI::Input::KeyboardAndMouse::{GetLastInputInfo, LASTINPUTINFO};
 use windows::Win32::UI::WindowsAndMessaging::{GetForegroundWindow, GetWindowThreadProcessId};
 use windows::core::PWSTR;
+use chrono::Local;
 
 struct AppSession {
     app_name: String,
     started_at: Instant,
+    started_unix: i64,
 }
 
 fn main() {
     let mut totals: HashMap<String, f64> = HashMap::new();
     let mut current: Option<AppSession> = None;
+    let midnight = Local::now()
+        .date_naive()
+        .and_hms_opt(0, 0, 0)
+        .unwrap()
+        .and_local_timezone(Local)
+        .single()
+        .unwrap()
+        .timestamp();
+
+    let conn = rusqlite::Connection::open("tally.db").unwrap();
+    conn.execute(
+        "CREATE TABLE IF NOT EXISTS sessions (
+            id INTEGER PRIMARY KEY,
+            app_name TEXT NOT NULL,
+            started_at INTEGER NOT NULL,
+            ended_at INTEGER NOT NULL
+        )",
+        [],
+    )
+    .unwrap();
+
+    let mut statement = conn
+        .prepare(
+            "SELECT app_name, COALESCE(SUM(ended_at - started_at), 0)
+            FROM sessions
+            WHERE started_at >= ?1
+            GROUP BY app_name",
+        )
+        .unwrap();
+
+    let rows = statement
+        .query_map([midnight], |row| {
+            let app: String = row.get(0)?;
+            let secs: i64 = row.get(1)?;
+            Ok((app, secs))
+        })
+        .unwrap();
+
+    for row in rows {
+        let (app, secs) = row.unwrap();
+        totals.insert(app, (secs as f64).max(0.0));
+    }
 
     loop {
         let seen = focused_app();
@@ -38,7 +83,7 @@ fn main() {
         if is_idle {
             if let Some(old) = current.take() {
                 let trimmed = old.started_at.elapsed().as_secs_f64() - idle_time;
-                *totals.entry(old.app_name).or_insert(0.0) += trimmed.max(0.0);
+                close_session(&old, &mut totals, trimmed.max(0.0), &conn);
             }
         } else if let Some(name) = seen {
             let changed = match &current {
@@ -48,12 +93,20 @@ fn main() {
 
             if changed {
                 if let Some(old) = current.take() {
-                    *totals.entry(old.app_name).or_insert(0.0) +=
-                        old.started_at.elapsed().as_secs_f64();
+                    close_session(
+                        &old,
+                        &mut totals,
+                        old.started_at.elapsed().as_secs_f64(),
+                        &conn,
+                    );
                 }
                 current = Some(AppSession {
                     app_name: name,
                     started_at: Instant::now(),
+                    started_unix: SystemTime::now()
+                        .duration_since(UNIX_EPOCH)
+                        .unwrap()
+                        .as_secs() as i64,
                 });
             }
         }
@@ -157,4 +210,24 @@ fn idle_seconds() -> Option<f64> {
     let idle = now.wrapping_sub(last_input_info.dwTime) as f64 / 1000.0;
 
     Some(idle)
+}
+
+fn close_session(
+    old: &AppSession,
+    totals: &mut HashMap<String, f64>,
+    adder: f64,
+    conn: &Connection,
+) {
+    if adder > 1.0 {
+        *totals.entry(old.app_name.clone()).or_insert(0.0) += adder;
+        conn.execute(
+            "INSERT INTO sessions (app_name, started_at, ended_at) VALUES (?1, ?2, ?3)",
+            rusqlite::params![
+                old.app_name,
+                old.started_unix,
+                old.started_unix + adder as i64
+            ],
+        )
+        .unwrap();
+    }
 }
