@@ -5,9 +5,11 @@ use std::time::{Duration, Instant};
 use std::{io, thread};
 use terminal_size::{Width, terminal_size};
 use windows::Win32::Foundation::CloseHandle;
+use windows::Win32::System::SystemInformation::GetTickCount;
 use windows::Win32::System::Threading::{
     OpenProcess, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION, QueryFullProcessImageNameW,
 };
+use windows::Win32::UI::Input::KeyboardAndMouse::{GetLastInputInfo, LASTINPUTINFO};
 use windows::Win32::UI::WindowsAndMessaging::{GetForegroundWindow, GetWindowThreadProcessId};
 use windows::core::PWSTR;
 
@@ -22,8 +24,23 @@ fn main() {
 
     loop {
         let seen = focused_app();
+        let idle = idle_seconds();
+        let mut is_idle = false;
+        let mut idle_time = 0.0;
 
-        if let Some(name) = seen {
+        if let Some(seconds) = idle {
+            idle_time = seconds;
+            if seconds >= 10.0 {
+                is_idle = true;
+            }
+        }
+
+        if is_idle {
+            if let Some(old) = current.take() {
+                let trimmed = old.started_at.elapsed().as_secs_f64() - idle_time;
+                *totals.entry(old.app_name).or_insert(0.0) += trimmed.max(0.0);
+            }
+        } else if let Some(name) = seen {
             let changed = match &current {
                 Some(session) => session.app_name != name,
                 None => true,
@@ -42,6 +59,7 @@ fn main() {
         }
 
         print_one_line_terminal(&totals, &current);
+
         thread::sleep(Duration::from_secs(1));
     }
 }
@@ -120,4 +138,23 @@ fn print_one_line_terminal(totals: &HashMap<String, f64>, current: &Option<AppSe
 
     print!("\r{:<w$}", line, w = width);
     io::stdout().flush().unwrap();
+}
+
+fn idle_seconds() -> Option<f64> {
+    let now = unsafe { GetTickCount() };
+
+    let mut last_input_info = LASTINPUTINFO {
+        cbSize: std::mem::size_of::<LASTINPUTINFO>() as u32,
+        dwTime: 0,
+    };
+
+    let ok = unsafe { GetLastInputInfo(&mut last_input_info) };
+
+    if !ok.as_bool() {
+        return None;
+    }
+
+    let idle = now.wrapping_sub(last_input_info.dwTime) as f64 / 1000.0;
+
+    Some(idle)
 }
